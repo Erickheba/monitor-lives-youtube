@@ -121,6 +121,7 @@
   <div class="bar">
     <h1><span class="dot"></span>Monitor de Lives</h1>
     <input id="addInput" placeholder="Cole o link ou ID da live (youtube.com/watch?v=…, youtu.be/…, /live/…)">
+    <button id="pasteBtn" title="Colar o link copiado">📋 Colar</button>
     <button class="primary" id="addBtn">Adicionar</button>
     <div class="spacer"></div>
     <label class="status" for="interval">Atualizar a cada</label>
@@ -432,6 +433,18 @@
     if (added) { save(); $('#addInput').value = ''; render(); refresh(); }
   }
 
+  $('#pasteBtn').onclick = async () => {
+    const input = $('#addInput');
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) { toast('A área de transferência está vazia.'); return; }
+      input.value = text;
+      input.focus();
+    } catch (_) {
+      input.focus();
+      toast('O navegador bloqueou o acesso. Clique no campo e use Ctrl+V.');
+    }
+  };
   $('#addBtn').onclick = add;
   $('#addInput').addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
   $('#refreshBtn').onclick = refresh;
