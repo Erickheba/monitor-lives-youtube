@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Monitor de Lives · YouTube</title>
+<style>
+  :root {
+    --bg: #0e0f12;
+    --panel: #17191e;
+    --panel-2: #1f2228;
+    --line: #2a2e36;
+    --text: #eceef2;
+    --muted: #8b919c;
+    --live: #ff3b3b;
+    --accent: #4da3ff;
+    --up: #3ecf8e;
+    --down: #ff6b6b;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    position: sticky; top: 0; z-index: 10;
+    background: rgba(14,15,18,.92); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+  }
+  .bar { max-width: 1400px; margin: 0 auto; padding: 14px 20px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 17px; margin: 0 12px 0 0; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  h1 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 4px rgba(255,59,59,.2); }
+  input, select, button {
+    font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px;
+  }
+  input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button { cursor: pointer; }
+  button:hover { border-color: #3a404b; background: #262a31; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #06121f; font-weight: 600; }
+  button.primary:hover { filter: brightness(1.08); }
+  #addInput { flex: 1; min-width: 240px; }
+  .spacer { flex: 1; }
+  .status { color: var(--muted); font-size: 12px; white-space: nowrap; }
+
+  main { max-width: 1400px; margin: 0 auto; padding: 20px; }
+
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+  .tile .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .tile .value { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }
+  .media { position: relative; aspect-ratio: 16/9; background: #000; cursor: pointer; }
+  .media img, .media iframe { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border: 0; }
+  .media .play {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    background: linear-gradient(180deg, transparent 50%, rgba(0,0,0,.55));
+    opacity: .9; transition: opacity .15s;
+  }
+  .media:hover .play { opacity: 1; }
+  .media .play span { width: 62px; height: 44px; border-radius: 12px; background: rgba(0,0,0,.7); display: grid; place-items: center; }
+  .media .play span::after { content: ""; border-left: 16px solid #fff; border-top: 10px solid transparent; border-bottom: 10px solid transparent; margin-left: 4px; }
+  .badge {
+    position: absolute; top: 10px; left: 10px; z-index: 2; pointer-events: none;
+    font-size: 11px; font-weight: 700; letter-spacing: .05em; padding: 3px 8px; border-radius: 4px;
+    background: #444; color: #fff;
+  }
+  .badge.live { background: var(--live); }
+  .badge.upcoming { background: #b7791f; }
+  .viewers-pill {
+    position: absolute; top: 10px; right: 10px; z-index: 2; pointer-events: none;
+    font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 4px; background: rgba(0,0,0,.75);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+  .title { font-weight: 600; font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .title a { color: inherit; text-decoration: none; }
+  .title a:hover { text-decoration: underline; }
+  .channel { color: var(--muted); font-size: 12px; margin-top: -6px; }
+
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .stat { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; }
+  .stat .k { color: var(--muted); font-size: 11px; display: flex; align-items: center; gap: 6px; }
+  .stat .v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; display: flex; align-items: baseline; gap: 6px; }
+  .delta { font-size: 11px; font-weight: 600; }
+  .delta.up { color: var(--up); }
+  .delta.down { color: var(--down); }
+  .stat.chat { grid-column: span 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .stat.chat button { padding: 4px 10px; font-size: 12px; }
+  .stat.chat.on { outline: 1px solid rgba(77,163,255,.4); }
+
+  .spark { width: 100%; height: 44px; display: block; }
+  .spark-label { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
+
+  .footer { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 11px; margin-top: auto; }
+  .footer button { padding: 4px 10px; font-size: 12px; }
+  .err { color: var(--down); font-size: 12px; }
+
+  .empty { text-align: center; padding: 70px 20px; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--radius); }
+  .empty h2 { color: var(--text); font-size: 18px; margin: 0 0 8px; }
+
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; width: min(520px, 92vw); }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+  dialog h2 { margin: 0 0 10px; font-size: 17px; }
+  dialog p, dialog li { color: var(--muted); font-size: 13px; }
+  dialog a { color: var(--accent); }
+  dialog input { width: 100%; margin: 8px 0 14px; }
+  .row { display: flex; gap: 8px; justify-content: flex-end; }
+
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 50; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1><span class="dot"></span>Monitor de Lives</h1>
+    <input id="addInput" placeholder="Cole o link ou ID da live (youtube.com/watch?v=…, youtu.be/…, /live/…)">
+    <button class="primary" id="addBtn">Adicionar</button>
+    <div class="spacer"></div>
+    <label class="status" for="interval">Atualizar a cada</label>
+    <select id="interval">
+      <option value="15">15 s</option>
+      <option value="30" selected>30 s</option>
+      <option value="60">1 min</option>
+      <option value="120">2 min</option>
+      <option value="300">5 min</option>
+    </select>
+    <button id="refreshBtn" title="Atualizar agora">↻</button>
+    <button id="keyBtn" title="Chave da API">⚙ Chave API</button>
+    <span class="status" id="lastUpdate">—</span>
+  </div>
+</header>
+
+<main>
+  <section class="summary" id="summary"></section>
+  <section class="grid" id="grid"></section>
+</main>
+
+<dialog id="keyDialog">
+  <h2>Chave da API do YouTube</h2>
+  <p>O app usa a <strong>YouTube Data API v3</strong>. A chave fica salva só neste navegador.</p>
+  <ol>
+    <li>Acesse o <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Google Cloud Console</a> e ative a "YouTube Data API v3".</li>
+    <li>Em <em>Credenciais</em>, crie uma <em>Chave de API</em>.</li>
+    <li>Recomendado: restrinja a chave ao domínio onde o app ficar hospedado.</li>
+  </ol>
+  <input id="keyInput" type="password" placeholder="AIza…" autocomplete="off">
+  <div class="row">
+    <button id="keyCancel">Cancelar</button>
+    <button class="primary" id="keySave">Salvar</button>
+  </div>
+</dialog>
+
+<div id="toast"></div>
+
+<script>
+(() => {
+  const API = 'https://www.googleapis.com/youtube/v3';
+  const LS_KEY = 'ytmon.apiKey';
+  const LS_LIST = 'ytmon.videos';
+  const LS_INTERVAL = 'ytmon.interval';
+  const HISTORY_MAX = 60;
+
+  const $ = (s) => document.querySelector(s);
+  const grid = $('#grid'), summary = $('#summary');
+
+  let apiKey = localStorage.getItem(LS_KEY) || '';
+  let ids = JSON.parse(localStorage.getItem(LS_LIST) || '[]');
+  const state = {};          // id -> { data, prev, history: [{t, v}], error, playing, chat: {...} }
+  let timer = null;
+
+  ids.forEach(id => state[id] = newState());
+  function newState() { return { data: null, prev: null, history: [], error: null, playing: false, chat: null }; }
+
+  // ---------- helpers ----------
+  const fmt = (n) => n == null ? '—' : Number(n).toLocaleString('pt-BR');
+  const fmtShort = (n) => {
+    if (n == null) return '—';
+    n = Number(n);
+    if (n >= 1e6) return (n / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mi';
+    if (n >= 1e4) return (n / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil';
+    return n.toLocaleString('pt-BR');
+  };
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const time = (d) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  function toast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 3200);
+  }
+
+  function parseId(input) {
+    input = input.trim();
+    if (/^[\w-]{11}$/.test(input)) return input;
+    try {
+      const u = new URL(input.startsWith('http') ? input : 'https://' + input);
+      if (u.hostname.includes('youtu.be')) return u.pathname.slice(1, 12);
+      if (u.searchParams.get('v')) return u.searchParams.get('v');
+      const m = u.pathname.match(/\/(live|shorts|embed)\/([\w-]{11})/);
+      if (m) return m[2];
+    } catch (_) {}
+    return null;
+  }
+
+  function save() { localStorage.setItem(LS_LIST, JSON.stringify(ids)); }
+
+  async function api(path, params) {
+    const q = new URLSearchParams({ ...params, key: apiKey });
+    const r = await fetch(`${API}/${path}?${q}`);
+    const j = await r.json();
+    if (!r.ok) throw new Error(j?.error?.message || `HTTP ${r.status}`);
+    return j;
+  }
+
+  function delta(cur, prev) {
+    if (cur == null || prev == null) return '';
+    const d = Number(cur) - Number(prev);
+    if (!d) return '';
+    return `<span class="delta ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${fmtShort(Math.abs(d))}</span>`;
+  }
+
+  function spark(history) {
+    if (history.length < 2) return '<div class="spark-label"><span>Gráfico de espectadores aparece após 2 leituras</span></div>';
+    const w = 300, h = 44, vals = history.map(p => p.v);
+    const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+    const pts = history.map((p, i) => [i / (history.length - 1) * w, h - 4 - (p.v - min) / span * (h - 8)]);
+    const line = pts.map(p => p.map(n => n.toFixed(1)).join(',')).join(' ');
+    const area = `0,${h} ${line} ${w},${h}`;
+    return `
+      <svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+        <polygon points="${area}" fill="rgba(77,163,255,.15)"/>
+        <polyline points="${line}" fill="none" stroke="#4da3ff" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      </svg>
+      <div class="spark-label"><span>mín ${fmt(min)}</span><span>${time(new Date(history[0].t))} → agora</span><span>máx ${fmt(max)}</span></div>`;
+  }
+
+  // ---------- fetching ----------
+  async function refresh() {
+    if (!apiKey) { render(); return; }
+    if (!ids.length) { render(); return; }
+    $('#lastUpdate').textContent = 'Atualizando…';
+    try {
+      for (let i = 0; i < ids.length; i += 50) {
+        const chunk = ids.slice(i, i + 50);
+        const res = await api('videos', { part: 'snippet,statistics,liveStreamingDetails', id: chunk.join(','), maxResults: 50 });
+        const found = new Set();
+        for (const item of res.items || []) {
+          found.add(item.id);
+          const s = state[item.id]; if (!s) continue;
+          s.prev = s.data; s.data = item; s.error = null;
+          const cv = item.liveStreamingDetails?.concurrentViewers;
+          if (cv != null) {
+            s.history.push({ t: Date.now(), v: Number(cv) });
+            if (s.history.length > HISTORY_MAX) s.history.shift();
+          }
+        }
+        chunk.forEach(id => { if (!found.has(id)) state[id].error = 'Vídeo não encontrado ou privado.'; });
+      }
+      $('#lastUpdate').textContent = 'Atualizado às ' + time(new Date());
+    } catch (e) {
+      $('#lastUpdate').textContent = 'Erro: ' + e.message;
+      toast('Erro na API: ' + e.message);
+    }
+    render();
+  }
+
+  function schedule() {
+    clearInterval(timer);
+    const sec = Number($('#interval').value);
+    localStorage.setItem(LS_INTERVAL, sec);
+    timer = setInterval(refresh, sec * 1000);
+  }
+
+  // ---------- live chat counter (opt-in, consome mais cota) ----------
+  async function pollChat(id) {
+    const s = state[id]; const c = s?.chat;
+    if (!c || !c.on) return;
+    try {
+      const params = { liveChatId: c.liveChatId, part: 'id', maxResults: 2000 };
+      if (c.pageToken) params.pageToken = c.pageToken;
+      const res = await api('liveChat/messages', params);
+      if (c.pageToken) c.count += (res.items || []).length; // a 1ª página traz histórico; só contamos o que chega depois
+      c.pageToken = res.nextPageToken;
+      c.error = null;
+      const wait = Math.max(res.pollingIntervalMillis || 0, 20000);
+      c.timer = setTimeout(() => pollChat(id), wait);
+    } catch (e) {
+      c.error = e.message; c.on = false;
+    }
+    renderCard(id);
+  }
+
+  function toggleChat(id) {
+    const s = state[id];
+    const liveChatId = s.data?.liveStreamingDetails?.activeLiveChatId;
+    if (!s.chat) {
+      if (!liveChatId) { toast('Esta transmissão não tem chat ao vivo ativo.'); return; }
+      s.chat = { on: true, liveChatId, count: 0, pageToken: null, since: Date.now(), timer: null, error: null };
+      pollChat(id);
+    } else if (s.chat.on) {
+      s.chat.on = false; clearTimeout(s.chat.timer);
+    } else {
+      s.chat.on = true; s.chat.error = null; pollChat(id);
+    }
+    renderCard(id);
+  }
+
+  // ---------- rendering ----------
+  function statusOf(d) {
+    const live = d?.snippet?.liveBroadcastContent;
+    if (live === 'live') return ['live', 'AO VIVO'];
+    if (live === 'upcoming') return ['upcoming', 'AGENDADA'];
+    if (d?.liveStreamingDetails?.actualEndTime) return ['', 'ENCERRADA'];
+    return ['', 'VÍDEO'];
+  }
+
+  function cardHTML(id) {
+    const s = state[id], d = s.data, p = s.prev;
+    const thumb = d?.snippet?.thumbnails?.maxres?.url || d?.snippet?.thumbnails?.high?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+    const [cls, label] = statusOf(d);
+    const st = d?.statistics || {}, ps = p?.statistics || {};
+    const cv = d?.liveStreamingDetails?.concurrentViewers, pcv = p?.liveStreamingDetails?.concurrentViewers;
+    const comments = st.commentCount;
+    const media = s.playing
+      ? `<iframe src="https://www.youtube.com/embed/${id}?autoplay=1&mute=1" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
+      : `<img src="${esc(thumb)}" alt="" loading="lazy"><div class="play"><span></span></div>`;
+    const chat = s.chat;
+    const chatTxt = !chat ? 'Desligado'
+      : chat.error ? `<span class="err">${esc(chat.error)}</span>`
+      : `${fmt(chat.count)} <span class="delta" style="color:var(--muted)">desde ${time(new Date(chat.since))}</span>`;
+    const started = d?.liveStreamingDetails?.actualStartTime;
+
+    return `
+      <div class="media" data-act="play" data-id="${id}">
+        <span class="badge ${cls}">${label}</span>
+        ${cv != null && !s.playing ? `<span class="viewers-pill">👁 ${fmtShort(cv)} assistindo</span>` : ''}
+        ${media}
+      </div>
+      <div class="body">
+        <div class="title"><a href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener">${esc(d?.snippet?.title || (s.error ? 'Indisponível' : 'Carregando…'))}</a></div>
+        <div class="channel">${esc(d?.snippet?.channelTitle || id)}${started ? ' · no ar desde ' + new Date(started).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div>
+        ${s.error ? `<div class="err">${esc(s.error)}</div>` : ''}
+        <div class="stats">
+          <div class="stat"><div class="k">👁 Assistindo agora</div><div class="v">${fmt(cv)} ${delta(cv, pcv)}</div></div>
+          <div class="stat"><div class="k">▶ Visualizações</div><div class="v">${fmt(st.viewCount)} ${delta(st.viewCount, ps.viewCount)}</div></div>
+          <div class="stat"><div class="k">💬 Comentários</div><div class="v">${comments == null ? '<span style="font-size:13px;color:var(--muted)">desativados</span>' : fmt(comments) + ' ' + delta(comments, ps.commentCount)}</div></div>
+          <div class="stat"><div class="k">👍 Curtidas</div><div class="v">${fmt(st.likeCount)} ${delta(st.likeCount, ps.likeCount)}</div></div>
+          <div class="stat chat ${chat?.on ? 'on' : ''}">
+            <div><div class="k">🗨 Mensagens no chat ao vivo</div><div class="v" style="font-size:15px">${chatTxt}</div></div>
+            <button data-act="chat" data-id="${id}" title="Contar mensagens do chat (usa mais cota da API)">${chat?.on ? 'Pausar' : 'Contar'}</button>
+          </div>
+        </div>
+        ${cv != null || s.history.length ? `<div>${spark(s.history)}</div>` : ''}
+        <div class="footer">
+          <span>${id}</span>
+          <button data-act="remove" data-id="${id}">Remover</button>
+        </div>
+      </div>`;
+  }
+
+  function renderCard(id) {
+    const el = grid.querySelector(`.card[data-id="${id}"]`);
+    if (el) el.innerHTML = cardHTML(id);
+  }
+
+  function renderSummary() {
+    let live = 0, viewers = 0, views = 0, comments = 0;
+    for (const id of ids) {
+      const d = state[id].data; if (!d) continue;
+      if (d.snippet?.liveBroadcastContent === 'live') live++;
+      viewers += Number(d.liveStreamingDetails?.concurrentViewers || 0);
+      views += Number(d.statistics?.viewCount || 0);
+      comments += Number(d.statistics?.commentCount || 0);
+    }
+    summary.innerHTML = ids.length ? `
+      <div class="tile"><div class="label">Ao vivo agora</div><div class="value">${live} <span style="font-size:14px;color:var(--muted)">de ${ids.length}</span></div></div>
+      <div class="tile"><div class="label">Espectadores simultâneos</div><div class="value">${fmt(viewers)}</div></div>
+      <div class="tile"><div class="label">Visualizações totais</div><div class="value">${fmt(views)}</div></div>
+      <div class="tile"><div class="label">Comentários totais</div><div class="value">${fmt(comments)}</div></div>` : '';
+  }
+
+  function render() {
+    renderSummary();
+    if (!apiKey) {
+      grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><h2>Configure sua chave da API</h2><p>Clique em <strong>⚙ Chave API</strong> para começar.</p></div>`;
+      return;
+    }
+    if (!ids.length) {
+      grid.innerHTML = `<div class="empty" style="grid-column:1/-1"><h2>Nenhuma live monitorada</h2><p>Cole o link de uma transmissão do YouTube no campo acima e clique em <strong>Adicionar</strong>.</p></div>`;
+      return;
+    }
+    // mantém cards existentes (para não reiniciar players abertos)
+    grid.querySelectorAll('.empty').forEach(e => e.remove());
+    const existing = new Map([...grid.querySelectorAll('.card')].map(c => [c.dataset.id, c]));
+    ids.forEach(id => {
+      let el = existing.get(id);
+      if (!el) { el = document.createElement('article'); el.className = 'card'; el.dataset.id = id; }
+      grid.appendChild(el);
+      existing.delete(id);
+      if (state[id].playing && el.querySelector('iframe')) {
+        // atualiza só o corpo para não recarregar o player
+        const tmp = document.createElement('div'); tmp.innerHTML = cardHTML(id);
+        el.querySelector('.body').replaceWith(tmp.querySelector('.body'));
+      } else {
+        el.innerHTML = cardHTML(id);
+      }
+    });
+    existing.forEach(el => el.remove());
+  }
+
+  // ---------- events ----------
+  function add() {
+    const raw = $('#addInput').value;
+    const parts = raw.split(/[\s,]+/).filter(Boolean);
+    let added = 0;
+    for (const p of parts) {
+      const id = parseId(p);
+      if (!id) { toast('Link inválido: ' + p); continue; }
+      if (ids.includes(id)) { toast('Essa live já está na lista.'); continue; }
+      ids.push(id); state[id] = newState(); added++;
+    }
+    if (added) { save(); $('#addInput').value = ''; render(); refresh(); }
+  }
+
+  $('#addBtn').onclick = add;
+  $('#addInput').addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+  $('#refreshBtn').onclick = refresh;
+  $('#interval').onchange = schedule;
+
+  grid.addEventListener('click', e => {
+    const t = e.target.closest('[data-act]'); if (!t) return;
+    const id = t.dataset.id, s = state[id];
+    if (t.dataset.act === 'play' && !s.playing) { s.playing = true; renderCard(id); }
+    if (t.dataset.act === 'chat') toggleChat(id);
+    if (t.dataset.act === 'remove') {
+      if (s.chat) clearTimeout(s.chat.timer);
+      ids = ids.filter(x => x !== id); delete state[id]; save(); render();
+    }
+  });
+
+  const dlg = $('#keyDialog');
+  $('#keyBtn').onclick = () => { $('#keyInput').value = apiKey; dlg.showModal(); };
+  $('#keyCancel').onclick = () => dlg.close();
+  $('#keySave').onclick = () => {
+    apiKey = $('#keyInput').value.trim();
+    localStorage.setItem(LS_KEY, apiKey);
+    dlg.close(); render(); refresh();
+  };
+
+  // ---------- start ----------
+  const savedInterval = localStorage.getItem(LS_INTERVAL);
+  if (savedInterval) $('#interval').value = savedInterval;
+  render();
+  if (!apiKey) dlg.showModal(); else refresh();
+  schedule();
+})();
+</script>
+</body>
+</html>
