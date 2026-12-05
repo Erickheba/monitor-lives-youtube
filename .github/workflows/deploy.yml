@@ -1,0 +1,39 @@
+name: Publicar no GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Montar site com a chave da API
+        env:
+          YT_API_KEY: ${{ secrets.YT_API_KEY }}
+        run: |
+          mkdir -p _site
+          cp index.html _site/index.html
+          if [ -n "$YT_API_KEY" ]; then
+            sed -i "s|__YT_API_KEY__|${YT_API_KEY}|" _site/index.html
+          else
+            echo "::warning::Segredo YT_API_KEY não definido; o app vai pedir a chave ao usuário."
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+      - id: deployment
+        uses: actions/deploy-pages@v4

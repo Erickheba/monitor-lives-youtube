@@ -150,6 +150,7 @@
     <li>Em <em>Credenciais</em>, crie uma <em>Chave de API</em>.</li>
     <li>Recomendado: restrinja a chave ao domínio onde o app ficar hospedado.</li>
   </ol>
+  <p id="builtInNote" hidden>Este site já tem uma chave configurada. Só preencha se quiser usar outra; deixe vazio para voltar à chave padrão.</p>
   <input id="keyInput" type="password" placeholder="AIza…" autocomplete="off">
   <div class="row">
     <button id="keyCancel">Cancelar</button>
@@ -170,7 +171,10 @@
   const $ = (s) => document.querySelector(s);
   const grid = $('#grid'), summary = $('#summary');
 
-  let apiKey = localStorage.getItem(LS_KEY) || '';
+  // Chave embutida no deploy pelo GitHub Actions (segredo YT_API_KEY). O placeholder fica no código-fonte.
+  const BUILT_IN_KEY = '__YT_API_KEY__';
+  const DEFAULT_KEY = BUILT_IN_KEY.startsWith('__') ? '' : BUILT_IN_KEY;
+  let apiKey = localStorage.getItem(LS_KEY) || DEFAULT_KEY;
   let ids = JSON.parse(localStorage.getItem(LS_LIST) || '[]');
   const state = {};          // id -> { data, prev, history: [{t, v}], error, playing, chat: {...} }
   let timer = null;
@@ -445,15 +449,17 @@
   });
 
   const dlg = $('#keyDialog');
-  $('#keyBtn').onclick = () => { $('#keyInput').value = apiKey; dlg.showModal(); };
+  $('#keyBtn').onclick = () => { $('#keyInput').value = localStorage.getItem(LS_KEY) || ''; dlg.showModal(); };
   $('#keyCancel').onclick = () => dlg.close();
   $('#keySave').onclick = () => {
-    apiKey = $('#keyInput').value.trim();
-    localStorage.setItem(LS_KEY, apiKey);
+    const typed = $('#keyInput').value.trim();
+    if (typed) localStorage.setItem(LS_KEY, typed); else localStorage.removeItem(LS_KEY);
+    apiKey = typed || DEFAULT_KEY;
     dlg.close(); render(); refresh();
   };
 
   // ---------- start ----------
+  $('#builtInNote').hidden = !DEFAULT_KEY;
   const savedInterval = localStorage.getItem(LS_INTERVAL);
   if (savedInterval) $('#interval').value = savedInterval;
   render();
