@@ -78,8 +78,14 @@
     opacity: .9; transition: opacity .15s;
   }
   .media:hover .play { opacity: 1; }
-  .media .play span { width: 62px; height: 44px; border-radius: 12px; background: rgba(0,0,0,.7); display: grid; place-items: center; }
-  .media .play span::after { content: ""; border-left: 16px solid #fff; border-top: 10px solid transparent; border-bottom: 10px solid transparent; margin-left: 4px; }
+  .media { display: block; color: #fff; text-decoration: none; }
+  .media .play { opacity: 0; transition: opacity .15s; background: rgba(0,0,0,.45); }
+  .media:hover .play, .media:focus-visible .play { opacity: 1; }
+  .media .play span { background: rgba(0,0,0,.75); padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13px; }
+  .thumb-time {
+    position: absolute; bottom: 8px; right: 8px; z-index: 2; pointer-events: none;
+    font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(0,0,0,.7); font-variant-numeric: tabular-nums;
+  }
   .badge {
     position: absolute; top: 10px; left: 10px; z-index: 2; pointer-events: none;
     font-size: 11px; font-weight: 700; letter-spacing: .05em; padding: 3px 8px; border-radius: 4px;
@@ -202,7 +208,24 @@
   let timer = null;
 
   ids.forEach(id => state[id] = newState());
-  function newState() { return { data: null, prev: null, history: [], error: null, playing: false, chat: null }; }
+  function newState() { return { data: null, prev: null, history: [], error: null, chat: null, thumbUrl: null, thumbAt: null }; }
+
+  // Para lives no ar, o YouTube gera um quadro recente em hqdefault_live.jpg.
+  // Pré-carrega a imagem nova e só troca quando ela chega (sem piscar).
+  function refreshThumb(id) {
+    const url = `https://i.ytimg.com/vi/${id}/hqdefault_live.jpg?t=${Date.now()}`;
+    const img = new Image();
+    img.onload = () => {
+      const s = state[id]; if (!s || img.naturalWidth < 200) return;
+      s.thumbUrl = url; s.thumbAt = Date.now();
+      const el = grid.querySelector(`img[data-thumb="${id}"]`);
+      if (el) el.src = url;
+      const tt = grid.querySelector(`.card[data-id="${id}"] .thumb-time`);
+      if (tt) tt.textContent = 'prévia das ' + time(new Date(s.thumbAt));
+      else if (!s.editing) renderCard(id);
+    };
+    img.src = url;
+  }
 
   // ---------- helpers ----------
   const fmt = (n) => n == null ? '—' : Number(n).toLocaleString('pt-BR');
@@ -280,6 +303,7 @@
           found.add(item.id);
           const s = state[item.id]; if (!s) continue;
           s.prev = s.data; s.data = item; s.error = null;
+          if (item.snippet?.liveBroadcastContent === 'live') refreshThumb(item.id);
           const cv = item.liveStreamingDetails?.concurrentViewers;
           if (cv != null) {
             s.history.push({ t: Date.now(), v: Number(cv) });
@@ -353,9 +377,7 @@
     const st = d?.statistics || {}, ps = p?.statistics || {};
     const cv = d?.liveStreamingDetails?.concurrentViewers, pcv = p?.liveStreamingDetails?.concurrentViewers;
     const comments = st.commentCount;
-    const media = s.playing
-      ? `<iframe src="https://www.youtube.com/embed/${id}?autoplay=1&mute=1" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`
-      : `<img src="${esc(thumb)}" alt="" loading="lazy"><div class="play"><span></span></div>`;
+    const media = `<img src="${esc(s.thumbUrl || thumb)}" alt="" data-thumb="${id}"><div class="play"><span>Abrir no YouTube ↗</span></div>`;
     const chat = s.chat;
     const chatTxt = !chat ? 'Desligado'
       : chat.error ? `<span class="err">${esc(chat.error)}</span>`
@@ -381,11 +403,12 @@
 
     return `
       ${draft.title ? `<div class="card-head">${esc(draft.title)}</div>` : ''}
-      <div class="media" data-act="play" data-id="${id}">
+      <a class="media" href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener" title="Abrir no YouTube">
         <span class="badge ${cls}">${label}</span>
-        ${cv != null && !s.playing ? `<span class="viewers-pill">👁 ${fmtShort(cv)} assistindo</span>` : ''}
+        ${cv != null ? `<span class="viewers-pill">👁 ${fmtShort(cv)} assistindo</span>` : ''}
+        ${s.thumbAt ? `<span class="thumb-time">prévia das ${time(new Date(s.thumbAt))}</span>` : ''}
         ${media}
-      </div>
+      </a>
       <div class="body">
         <div class="title"><a href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener">${esc(d?.snippet?.title || (s.error ? 'Indisponível' : 'Carregando…'))}</a></div>
         <div class="channel">${esc(d?.snippet?.channelTitle || id)}${started ? ' · no ar desde ' + new Date(started).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div>
@@ -461,10 +484,6 @@
       styleCard(el, id);
       if (state[id].editing && el.querySelector('.edit')) {
         // não redesenha enquanto o usuário edita (para não perder o que está digitando)
-      } else if (state[id].playing && el.querySelector('iframe')) {
-        // atualiza só o corpo para não recarregar o player
-        const tmp = document.createElement('div'); tmp.innerHTML = cardHTML(id);
-        el.querySelector('.body').replaceWith(tmp.querySelector('.body'));
       } else {
         el.innerHTML = cardHTML(id);
       }
@@ -506,7 +525,6 @@
   grid.addEventListener('click', e => {
     const t = e.target.closest('[data-act]'); if (!t) return;
     const id = t.dataset.id, s = state[id];
-    if (t.dataset.act === 'play' && !s.playing) { s.playing = true; renderCard(id); }
     if (t.dataset.act === 'chat') toggleChat(id);
     if (t.dataset.act === 'edit') {
       s.editing = !s.editing; s.draft = { ...(custom[id] || {}) };
