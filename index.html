@@ -82,6 +82,26 @@
   .media .play { opacity: 0; transition: opacity .15s; background: rgba(0,0,0,.45); }
   .media:hover .play, .media:focus-visible .play { opacity: 1; }
   .media .play span { background: rgba(0,0,0,.75); padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13px; }
+  .analysis { --lvl: var(--muted); background: var(--panel-2); border-radius: 8px; border-left: 4px solid var(--lvl); }
+  .analysis.lvl-high { --lvl: var(--down); }
+  .analysis.lvl-mid { --lvl: #f0b429; }
+  .analysis.lvl-low { --lvl: var(--up); }
+  .analysis summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 12px; }
+  .analysis summary::-webkit-details-marker { display: none; }
+  .analysis summary::after { content: "▾"; color: var(--muted); }
+  .analysis[open] summary::after { content: "▴"; }
+  .analysis summary .k { color: var(--muted); font-size: 12px; }
+  .analysis .risk { margin-left: auto; font-weight: 700; color: var(--lvl); }
+  .analysis .sub { margin: 0 12px 8px; color: var(--text); font-size: 13px; }
+  .analysis ul { list-style: none; margin: 0; padding: 0 12px; display: flex; flex-direction: column; gap: 8px; }
+  .analysis .sig { display: flex; gap: 8px; font-size: 12px; }
+  .analysis .sig div { display: flex; flex-direction: column; min-width: 0; }
+  .analysis .sig span:not(.ico) { color: var(--muted); }
+  .analysis .ico { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #0e0f12; background: var(--muted); }
+  .analysis .sig.ok .ico { background: var(--up); }
+  .analysis .sig.warn .ico { background: #f0b429; }
+  .analysis .sig.bad .ico { background: var(--down); color: #fff; }
+  .analysis .disclaimer { margin: 10px 12px 10px; font-size: 11px; color: var(--muted); }
   .meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .meta .badge { position: static; }
   .viewers-inline { font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -314,10 +334,17 @@
     const s = state[id]; const c = s?.chat;
     if (!c || !c.on) return;
     try {
-      const params = { liveChatId: c.liveChatId, part: 'id', maxResults: 2000 };
+      const params = { liveChatId: c.liveChatId, part: 'authorDetails', maxResults: 2000 };
       if (c.pageToken) params.pageToken = c.pageToken;
       const res = await api('liveChat/messages', params);
-      if (c.pageToken) c.count += (res.items || []).length; // a 1ª página traz histórico; só contamos o que chega depois
+      const now = Date.now();
+      if (c.pageToken) { // a 1ª página traz histórico; só contamos o que chega depois
+        const items = res.items || [];
+        c.count += items.length;
+        items.forEach(m => { const a = m.authorDetails?.channelId; if (a) c.authors.add(a); });
+        if (c.lastPoll) c.activeMs += now - c.lastPoll;
+      }
+      c.lastPoll = now;
       c.pageToken = res.nextPageToken;
       c.error = null;
       const wait = Math.max(res.pollingIntervalMillis || 0, 20000);
@@ -325,7 +352,7 @@
     } catch (e) {
       c.error = e.message; c.on = false;
     }
-    renderCard(id);
+    if (!s.editing) renderCard(id);
   }
 
   function toggleChat(id) {
@@ -333,12 +360,13 @@
     const liveChatId = s.data?.liveStreamingDetails?.activeLiveChatId;
     if (!s.chat) {
       if (!liveChatId) { toast('Esta transmissão não tem chat ao vivo ativo.'); return; }
-      s.chat = { on: true, liveChatId, count: 0, pageToken: null, since: Date.now(), timer: null, error: null };
+      s.chat = { on: true, liveChatId, count: 0, authors: new Set(), activeMs: 0, lastPoll: null, pageToken: null, since: Date.now(), timer: null, error: null };
       pollChat(id);
     } else if (s.chat.on) {
-      s.chat.on = false; clearTimeout(s.chat.timer);
+      s.chat.on = false; s.chat.lastPoll = null; clearTimeout(s.chat.timer);
     } else {
-      s.chat.on = true; s.chat.error = null; pollChat(id);
+      // retoma: a próxima resposta só marca o ponto de partida (não conta a pausa como tempo ativo)
+      s.chat.on = true; s.chat.error = null; s.chat.lastPoll = null; pollChat(id);
     }
     renderCard(id);
   }
@@ -352,6 +380,119 @@
     return ['', 'VÍDEO'];
   }
 
+  // ---------- análise de audiência (indício de bots) ----------
+  // Heurística com dados públicos: compara quantos "assistem" com quantos interagem,
+  // e procura saltos bruscos ou audiência travada. Não é prova; é um sinal de alerta.
+  const pessoas = (n) => `${fmt(n)} ${n === 1 ? 'pessoa' : 'pessoas'}`;
+  const pct = (x) => (x * 100).toLocaleString('pt-BR', { maximumFractionDigits: x < 0.01 ? 2 : 1 }) + '%';
+
+  function analyze(id) {
+    const s = state[id], d = s.data;
+    const signals = [];
+    if (!d) return { level: 'na', signals };
+    const cv = Number(d.liveStreamingDetails?.concurrentViewers ?? NaN);
+    const views = Number(d.statistics?.viewCount ?? NaN);
+    const likes = Number(d.statistics?.likeCount ?? NaN);
+    const isLive = d.snippet?.liveBroadcastContent === 'live';
+    const h = s.history;
+
+    // 1) Espectadores simultâneos acima do total de visualizações
+    if (isLive && !isNaN(cv) && !isNaN(views) && views > 0) {
+      signals.push(cv > views
+        ? { st: 'bad', label: 'Mais pessoas assistindo do que visualizações', detail: `${fmt(cv)} assistindo agora, mas só ${fmt(views)} visualizações no total. Isso não acontece com público real.` }
+        : { st: 'ok', label: 'Espectadores compatíveis com as visualizações', detail: `${fmt(cv)} assistindo de ${fmt(views)} visualizações.` });
+    }
+
+    // 2) Curtidas por pessoa assistindo agora
+    if (isLive && !isNaN(likes) && cv >= 100) {
+      const r = likes / cv;
+      const st = r < 0.01 ? 'bad' : r < 0.03 ? 'warn' : 'ok';
+      signals.push({ st, label: 'Curtidas em relação a quem assiste', detail: `${fmt(likes)} curtidas para ${fmt(cv)} assistindo (${pct(r)}). Em lives com público real costuma passar de 3%.` });
+    } else if (isLive && isNaN(likes)) {
+      signals.push({ st: 'na', label: 'Curtidas em relação a quem assiste', detail: 'O canal escondeu o número de curtidas.' });
+    }
+
+    // 3) Pessoas diferentes falando no chat x quem assiste
+    const c = s.chat;
+    if (!isLive) { /* só faz sentido ao vivo */ }
+    else if (!c) {
+      signals.push({ st: 'na', label: 'Participação no chat', detail: 'Clique em "Contar" no chat ao vivo para incluir este sinal. É o mais confiável.' });
+    } else {
+      const mins = c.activeMs / 60000;
+      const win = h.filter(p => p.t >= c.since);
+      const avg = win.length ? win.reduce((a, p) => a + p.v, 0) / win.length : cv;
+      if (mins < 10 || !avg) {
+        signals.push({ st: 'na', label: 'Participação no chat', detail: `Coletando… ${Math.floor(mins)} de 10 min (${pessoas(c.authors.size)} falaram até agora).` });
+      } else {
+        const r = c.authors.size / avg;
+        const st = r < 0.003 ? 'bad' : r < 0.01 ? 'warn' : 'ok';
+        signals.push({ st, label: 'Participação no chat', detail: `${pessoas(c.authors.size)} diferentes falaram em ${Math.round(mins)} min, para uma média de ${fmt(Math.round(avg))} assistindo (${pct(r)}). Abaixo de 1% é suspeito.` });
+      }
+    }
+
+    // 4) Saltos bruscos de audiência entre duas leituras
+    if (isLive && h.length >= 3) {
+      let jumps = 0, biggest = 0;
+      for (let i = 1; i < h.length; i++) {
+        const a = h[i - 1].v, b = h[i].v, diff = b - a;
+        if (diff > 200 && diff / Math.max(a, 1) > 0.25) { jumps++; biggest = Math.max(biggest, diff); }
+      }
+      signals.push(jumps
+        ? { st: jumps >= 2 ? 'bad' : 'warn', label: 'Saltos bruscos de audiência', detail: `${jumps} ${jumps === 1 ? 'salto' : 'saltos'} de mais de 25% entre duas atualizações (maior: +${fmt(biggest)}). Público real costuma chegar aos poucos.` }
+        : { st: 'ok', label: 'Crescimento da audiência', detail: 'Sem saltos bruscos entre as atualizações.' });
+    } else if (isLive) {
+      signals.push({ st: 'na', label: 'Saltos bruscos de audiência', detail: 'Precisa de pelo menos 3 atualizações.' });
+    }
+
+    // 5) Audiência travada (quase sem variação)
+    if (isLive && h.length >= 10 && cv >= 500) {
+      const last = h.slice(-10).map(p => p.v);
+      const mean = last.reduce((a, v) => a + v, 0) / last.length;
+      const sd = Math.sqrt(last.reduce((a, v) => a + (v - mean) ** 2, 0) / last.length);
+      const cvar = sd / mean;
+      signals.push(cvar < 0.002
+        ? { st: 'warn', label: 'Audiência travada', detail: `Nas últimas 10 atualizações o número quase não mudou (variação de ${pct(cvar)}). Público real entra e sai o tempo todo.` }
+        : { st: 'ok', label: 'Variação natural da audiência', detail: `Variação de ${pct(cvar)} nas últimas 10 atualizações.` });
+    }
+
+    const bad = signals.filter(x => x.st === 'bad').length;
+    const warn = signals.filter(x => x.st === 'warn').length;
+    const evaluated = signals.filter(x => x.st !== 'na').length;
+    let level = 'na';
+    if (!isLive) level = 'off';
+    else if (bad || warn >= 3) level = 'high';
+    else if (warn) level = 'mid';
+    else if (evaluated >= 2) level = 'low';
+    return { level, signals };
+  }
+
+  const LEVELS = {
+    high: ['Risco alto', 'Vários sinais de audiência artificial.'],
+    mid: ['Atenção', 'Algum sinal fora do comum. Acompanhe.'],
+    low: ['Risco baixo', 'Os sinais parecem de público real.'],
+    na: ['Coletando dados', 'Aguarde mais atualizações.'],
+    off: ['Só para lives no ar', 'A análise funciona enquanto a transmissão está ao vivo.'],
+  };
+  const ICON = { ok: '✓', warn: '!', bad: '✕', na: '…' };
+
+  function analysisHTML(id) {
+    const s = state[id];
+    const { level, signals } = analyze(id);
+    const [title, sub] = LEVELS[level];
+    return `
+      <details class="analysis lvl-${level}" data-id="${id}" ${s.analysisOpen ? 'open' : ''}>
+        <summary>
+          <span class="k">🛡 Análise de bots</span>
+          <span class="risk">${title}</span>
+        </summary>
+        <p class="sub">${sub}</p>
+        <ul>
+          ${signals.map(x => `<li class="sig ${x.st}"><span class="ico">${ICON[x.st]}</span><div><strong>${esc(x.label)}</strong><span>${esc(x.detail)}</span></div></li>`).join('')}
+        </ul>
+        <p class="disclaimer">Indicativo, não prova. Lives grandes, com chat lento ou em modo só para membros podem ter números baixos de interação sem usar bots.</p>
+      </details>`;
+  }
+
   function cardHTML(id) {
     const s = state[id], d = s.data, p = s.prev;
     const thumb = d?.snippet?.thumbnails?.maxres?.url || d?.snippet?.thumbnails?.high?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
@@ -362,7 +503,7 @@
     const chat = s.chat;
     const chatTxt = !chat ? 'Desligado'
       : chat.error ? `<span class="err">${esc(chat.error)}</span>`
-      : `${fmt(chat.count)} <span class="delta" style="color:var(--muted)">desde ${time(new Date(chat.since))}</span>`;
+      : `${fmt(chat.count)} <span class="delta" style="color:var(--muted)">· ${pessoas(chat.authors.size)} · desde ${time(new Date(chat.since))}</span>`;
     const started = d?.liveStreamingDetails?.actualStartTime;
     const cu = custom[id] || {};
     const draft = s.editing ? s.draft : cu;
@@ -402,6 +543,7 @@
           </div>
         </div>
         ${cv != null || s.history.length ? `<div>${spark(s.history)}</div>` : ''}
+        ${analysisHTML(id)}
         ${editBox}
         <div class="footer">
           <span>${id}</span>
@@ -545,6 +687,12 @@
       ids = ids.filter(x => x !== id); delete state[id]; delete custom[id]; saveCustom(); save(); render();
     }
   });
+
+  // lembra se o painel de análise está aberto (o corpo é redesenhado a cada atualização)
+  grid.addEventListener('toggle', e => {
+    const det = e.target.closest?.('details.analysis'); if (!det) return;
+    const s = state[det.dataset.id]; if (s) s.analysisOpen = det.open;
+  }, true);
 
   // pré-visualização ao vivo enquanto edita
   grid.addEventListener('input', e => {
