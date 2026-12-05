@@ -54,6 +54,22 @@
 
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }
+  .card.custom { border: 2px solid var(--card); background: color-mix(in srgb, var(--card) 10%, var(--panel)); }
+  .card.custom .stat { background: color-mix(in srgb, var(--card) 14%, var(--panel-2)); }
+  .card-head {
+    background: var(--card); color: #fff; font-weight: 700; font-size: 15px;
+    padding: 9px 14px; text-shadow: 0 1px 2px rgba(0,0,0,.35);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .edit { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .edit label { color: var(--muted); font-size: 12px; }
+  .edit input[type=text] { width: 100%; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .swatch { width: 26px; height: 26px; border-radius: 50%; padding: 0; border: 2px solid transparent; }
+  .swatch.sel { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+  .swatch.none { background: var(--panel) !important; border: 2px dashed var(--muted); }
+  .swatches input[type=color] { width: 30px; height: 28px; padding: 0 2px; cursor: pointer; }
+  .edit .row { justify-content: space-between; }
   .media { position: relative; aspect-ratio: 16/9; background: #000; cursor: pointer; }
   .media img, .media iframe { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border: 0; }
   .media .play {
@@ -167,6 +183,11 @@
   const LS_KEY = 'ytmon.apiKey';
   const LS_LIST = 'ytmon.videos';
   const LS_INTERVAL = 'ytmon.interval';
+  const LS_CUSTOM = 'ytmon.custom';
+  const COLORS = ['#e53935', '#fb8c00', '#fdd835', '#43a047', '#00acc1', '#1e88e5', '#5e35b1', '#d81b60', '#6d4c41', '#546e7a'];
+  let custom = {};
+  try { custom = JSON.parse(localStorage.getItem(LS_CUSTOM) || '{}'); } catch (_) {}
+  const saveCustom = () => localStorage.setItem(LS_CUSTOM, JSON.stringify(custom));
   const HISTORY_MAX = 60;
 
   const $ = (s) => document.querySelector(s);
@@ -340,8 +361,26 @@
       : chat.error ? `<span class="err">${esc(chat.error)}</span>`
       : `${fmt(chat.count)} <span class="delta" style="color:var(--muted)">desde ${time(new Date(chat.since))}</span>`;
     const started = d?.liveStreamingDetails?.actualStartTime;
+    const cu = custom[id] || {};
+    const draft = s.editing ? s.draft : cu;
+    const editBox = !s.editing ? '' : `
+        <div class="edit">
+          <label for="title-${id}">Título do box</label>
+          <input type="text" id="title-${id}" data-field="title" data-id="${id}" maxlength="60" placeholder="Ex.: Culto de domingo, Canal principal…" value="${esc(draft.title || '')}">
+          <label>Cor do box</label>
+          <div class="swatches">
+            <button class="swatch none ${!draft.color ? 'sel' : ''}" data-act="color" data-color="" data-id="${id}" title="Sem cor"></button>
+            ${COLORS.map(c => `<button class="swatch ${draft.color === c ? 'sel' : ''}" style="background:${c}" data-act="color" data-color="${c}" data-id="${id}" title="${c}"></button>`).join('')}
+            <input type="color" data-field="color" data-id="${id}" value="${draft.color || '#4da3ff'}" title="Outra cor">
+          </div>
+          <div class="row">
+            <button data-act="cancel-edit" data-id="${id}">Cancelar</button>
+            <button class="primary" data-act="save-edit" data-id="${id}">Salvar</button>
+          </div>
+        </div>`;
 
     return `
+      ${draft.title ? `<div class="card-head">${esc(draft.title)}</div>` : ''}
       <div class="media" data-act="play" data-id="${id}">
         <span class="badge ${cls}">${label}</span>
         ${cv != null && !s.playing ? `<span class="viewers-pill">👁 ${fmtShort(cv)} assistindo</span>` : ''}
@@ -362,16 +401,27 @@
           </div>
         </div>
         ${cv != null || s.history.length ? `<div>${spark(s.history)}</div>` : ''}
+        ${editBox}
         <div class="footer">
           <span>${id}</span>
-          <button data-act="remove" data-id="${id}">Remover</button>
+          <span style="display:flex;gap:6px">
+            <button data-act="edit" data-id="${id}">🎨 Personalizar</button>
+            <button data-act="remove" data-id="${id}">Remover</button>
+          </span>
         </div>
       </div>`;
   }
 
+  function styleCard(el, id) {
+    const s = state[id];
+    const color = (s?.editing ? s.draft : custom[id] || {}).color;
+    el.classList.toggle('custom', !!color);
+    if (color) el.style.setProperty('--card', color); else el.style.removeProperty('--card');
+  }
+
   function renderCard(id) {
     const el = grid.querySelector(`.card[data-id="${id}"]`);
-    if (el) el.innerHTML = cardHTML(id);
+    if (el) { el.innerHTML = cardHTML(id); styleCard(el, id); }
   }
 
   function renderSummary() {
@@ -408,7 +458,10 @@
       if (!el) { el = document.createElement('article'); el.className = 'card'; el.dataset.id = id; }
       grid.appendChild(el);
       existing.delete(id);
-      if (state[id].playing && el.querySelector('iframe')) {
+      styleCard(el, id);
+      if (state[id].editing && el.querySelector('.edit')) {
+        // não redesenha enquanto o usuário edita (para não perder o que está digitando)
+      } else if (state[id].playing && el.querySelector('iframe')) {
         // atualiza só o corpo para não recarregar o player
         const tmp = document.createElement('div'); tmp.innerHTML = cardHTML(id);
         el.querySelector('.body').replaceWith(tmp.querySelector('.body'));
@@ -455,9 +508,46 @@
     const id = t.dataset.id, s = state[id];
     if (t.dataset.act === 'play' && !s.playing) { s.playing = true; renderCard(id); }
     if (t.dataset.act === 'chat') toggleChat(id);
+    if (t.dataset.act === 'edit') {
+      s.editing = !s.editing; s.draft = { ...(custom[id] || {}) };
+      renderCard(id);
+      if (s.editing) grid.querySelector(`#title-${id}`)?.focus();
+    }
+    if (t.dataset.act === 'color') {
+      s.draft.color = t.dataset.color;
+      const title = grid.querySelector(`#title-${id}`); if (title) s.draft.title = title.value;
+      renderCard(id);
+    }
+    if (t.dataset.act === 'cancel-edit') { s.editing = false; s.draft = null; renderCard(id); }
+    if (t.dataset.act === 'save-edit') {
+      const title = grid.querySelector(`#title-${id}`); if (title) s.draft.title = title.value.trim();
+      const c = { title: s.draft.title || '', color: s.draft.color || '' };
+      if (c.title || c.color) custom[id] = c; else delete custom[id];
+      saveCustom();
+      s.editing = false; s.draft = null; renderCard(id);
+      toast('Box personalizado.');
+    }
     if (t.dataset.act === 'remove') {
       if (s.chat) clearTimeout(s.chat.timer);
-      ids = ids.filter(x => x !== id); delete state[id]; save(); render();
+      ids = ids.filter(x => x !== id); delete state[id]; delete custom[id]; saveCustom(); save(); render();
+    }
+  });
+
+  // pré-visualização ao vivo enquanto edita
+  grid.addEventListener('input', e => {
+    const f = e.target.dataset.field, id = e.target.dataset.id, s = state[id];
+    if (!f || !s?.editing) return;
+    const card = grid.querySelector(`.card[data-id="${id}"]`);
+    if (f === 'title') {
+      s.draft.title = e.target.value;
+      let head = card.querySelector('.card-head');
+      if (!head && s.draft.title) { head = document.createElement('div'); head.className = 'card-head'; card.prepend(head); }
+      if (head) { head.textContent = s.draft.title; head.hidden = !s.draft.title.trim(); }
+    }
+    if (f === 'color') {
+      s.draft.color = e.target.value;
+      styleCard(card, id);
+      card.querySelectorAll('.swatch').forEach(b => b.classList.toggle('sel', b.dataset.color === s.draft.color));
     }
   });
 
