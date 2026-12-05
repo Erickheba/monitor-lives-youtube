@@ -82,10 +82,10 @@
   .media .play { opacity: 0; transition: opacity .15s; background: rgba(0,0,0,.45); }
   .media:hover .play, .media:focus-visible .play { opacity: 1; }
   .media .play span { background: rgba(0,0,0,.75); padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13px; }
-  .thumb-time {
-    position: absolute; bottom: 8px; right: 8px; z-index: 2; pointer-events: none;
-    font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(0,0,0,.7); font-variant-numeric: tabular-nums;
-  }
+  .meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .meta .badge { position: static; }
+  .viewers-inline { font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .card-head[hidden] { display: none; }
   .badge {
     position: absolute; top: 10px; left: 10px; z-index: 2; pointer-events: none;
     font-size: 11px; font-weight: 700; letter-spacing: .05em; padding: 3px 8px; border-radius: 4px;
@@ -208,24 +208,7 @@
   let timer = null;
 
   ids.forEach(id => state[id] = newState());
-  function newState() { return { data: null, prev: null, history: [], error: null, chat: null, thumbUrl: null, thumbAt: null }; }
-
-  // Para lives no ar, o YouTube gera um quadro recente em hqdefault_live.jpg.
-  // Pré-carrega a imagem nova e só troca quando ela chega (sem piscar).
-  function refreshThumb(id) {
-    const url = `https://i.ytimg.com/vi/${id}/hqdefault_live.jpg?t=${Date.now()}`;
-    const img = new Image();
-    img.onload = () => {
-      const s = state[id]; if (!s || img.naturalWidth < 200) return;
-      s.thumbUrl = url; s.thumbAt = Date.now();
-      const el = grid.querySelector(`img[data-thumb="${id}"]`);
-      if (el) el.src = url;
-      const tt = grid.querySelector(`.card[data-id="${id}"] .thumb-time`);
-      if (tt) tt.textContent = 'prévia das ' + time(new Date(s.thumbAt));
-      else if (!s.editing) renderCard(id);
-    };
-    img.src = url;
-  }
+  function newState() { return { data: null, prev: null, history: [], error: null, chat: null }; }
 
   // ---------- helpers ----------
   const fmt = (n) => n == null ? '—' : Number(n).toLocaleString('pt-BR');
@@ -303,7 +286,6 @@
           found.add(item.id);
           const s = state[item.id]; if (!s) continue;
           s.prev = s.data; s.data = item; s.error = null;
-          if (item.snippet?.liveBroadcastContent === 'live') refreshThumb(item.id);
           const cv = item.liveStreamingDetails?.concurrentViewers;
           if (cv != null) {
             s.history.push({ t: Date.now(), v: Number(cv) });
@@ -377,7 +359,6 @@
     const st = d?.statistics || {}, ps = p?.statistics || {};
     const cv = d?.liveStreamingDetails?.concurrentViewers, pcv = p?.liveStreamingDetails?.concurrentViewers;
     const comments = st.commentCount;
-    const media = `<img src="${esc(s.thumbUrl || thumb)}" alt="" data-thumb="${id}"><div class="play"><span>Abrir no YouTube ↗</span></div>`;
     const chat = s.chat;
     const chatTxt = !chat ? 'Desligado'
       : chat.error ? `<span class="err">${esc(chat.error)}</span>`
@@ -401,15 +382,12 @@
           </div>
         </div>`;
 
+    // Só o corpo (informações) é redesenhado; o player é criado uma vez e nunca recarrega.
     return `
-      ${draft.title ? `<div class="card-head">${esc(draft.title)}</div>` : ''}
-      <a class="media" href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener" title="Abrir no YouTube">
-        <span class="badge ${cls}">${label}</span>
-        ${cv != null ? `<span class="viewers-pill">👁 ${fmtShort(cv)} assistindo</span>` : ''}
-        ${s.thumbAt ? `<span class="thumb-time">prévia das ${time(new Date(s.thumbAt))}</span>` : ''}
-        ${media}
-      </a>
-      <div class="body">
+        <div class="meta">
+          <span class="badge ${cls}">${label}</span>
+          ${cv != null ? `<span class="viewers-inline">👁 ${fmtShort(cv)} assistindo</span>` : ''}
+        </div>
         <div class="title"><a href="https://www.youtube.com/watch?v=${id}" target="_blank" rel="noopener">${esc(d?.snippet?.title || (s.error ? 'Indisponível' : 'Carregando…'))}</a></div>
         <div class="channel">${esc(d?.snippet?.channelTitle || id)}${started ? ' · no ar desde ' + new Date(started).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div>
         ${s.error ? `<div class="err">${esc(s.error)}</div>` : ''}
@@ -431,8 +409,7 @@
             <button data-act="edit" data-id="${id}">🎨 Personalizar</button>
             <button data-act="remove" data-id="${id}">Remover</button>
           </span>
-        </div>
-      </div>`;
+        </div>`;
   }
 
   function styleCard(el, id) {
@@ -442,9 +419,31 @@
     if (color) el.style.setProperty('--card', color); else el.style.removeProperty('--card');
   }
 
+  // Cria o esqueleto do card (faixa de título + player + corpo) uma única vez.
+  function createCard(id) {
+    const el = document.createElement('article');
+    el.className = 'card'; el.dataset.id = id;
+    el.innerHTML = `
+      <div class="card-head" hidden></div>
+      <div class="media">
+        <iframe src="https://www.youtube.com/embed/${id}?rel=0&playsinline=1" title="Player da live"
+          allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen
+          referrerpolicy="strict-origin-when-cross-origin"></iframe>
+      </div>
+      <div class="body"></div>`;
+    return el;
+  }
+
+  // Atualiza só a faixa de título, a cor e o corpo. O <div class="media"> (player) nunca é tocado.
   function renderCard(id) {
     const el = grid.querySelector(`.card[data-id="${id}"]`);
-    if (el) { el.innerHTML = cardHTML(id); styleCard(el, id); }
+    if (!el) return;
+    const s = state[id];
+    const title = ((s.editing ? s.draft : custom[id]) || {}).title || '';
+    const head = el.querySelector('.card-head');
+    head.textContent = title; head.hidden = !title.trim();
+    styleCard(el, id);
+    el.querySelector('.body').innerHTML = cardHTML(id);
   }
 
   function renderSummary() {
@@ -476,19 +475,15 @@
     // mantém cards existentes (para não reiniciar players abertos)
     grid.querySelectorAll('.empty').forEach(e => e.remove());
     const existing = new Map([...grid.querySelectorAll('.card')].map(c => [c.dataset.id, c]));
+    // Remove primeiro os que saíram; novos vão para o fim. Cards existentes NÃO são movidos
+    // (mover um iframe no DOM faz o player recarregar).
+    existing.forEach((el, id) => { if (!ids.includes(id)) { el.remove(); existing.delete(id); } });
     ids.forEach(id => {
-      let el = existing.get(id);
-      if (!el) { el = document.createElement('article'); el.className = 'card'; el.dataset.id = id; }
-      grid.appendChild(el);
-      existing.delete(id);
-      styleCard(el, id);
-      if (state[id].editing && el.querySelector('.edit')) {
-        // não redesenha enquanto o usuário edita (para não perder o que está digitando)
-      } else {
-        el.innerHTML = cardHTML(id);
-      }
+      if (!existing.has(id)) grid.appendChild(createCard(id));
+      // não redesenha enquanto o usuário edita (para não perder o que está digitando)
+      if (state[id].editing && grid.querySelector(`.card[data-id="${id}"] .edit`)) return;
+      renderCard(id);
     });
-    existing.forEach(el => el.remove());
   }
 
   // ---------- events ----------
@@ -558,9 +553,8 @@
     const card = grid.querySelector(`.card[data-id="${id}"]`);
     if (f === 'title') {
       s.draft.title = e.target.value;
-      let head = card.querySelector('.card-head');
-      if (!head && s.draft.title) { head = document.createElement('div'); head.className = 'card-head'; card.prepend(head); }
-      if (head) { head.textContent = s.draft.title; head.hidden = !s.draft.title.trim(); }
+      const head = card.querySelector('.card-head');
+      head.textContent = s.draft.title; head.hidden = !s.draft.title.trim();
     }
     if (f === 'color') {
       s.draft.color = e.target.value;
